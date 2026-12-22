@@ -83,18 +83,56 @@
 <div id="app" class="wrap"></div>
 
 <script>
-const API_URL = 'https://script.google.com/macros/s/AKfycbyxyhJ35MWTjtvzKr54_9JzGfLZlclyqn2fYLWXgz0muTFzL_tu81nR1r3W332J1igm/exec';
+const API_URL = 'https://dzy-gw.dingzhaoyuan888.workers.dev/dorm/api';   // 公司對外櫃台（Cloudflare）→ Mac mini 宿舍伺服器
 const qs = new URLSearchParams(location.search);
 const esc = s => String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 let D, state = {}, cleanOn = false, padCtl;
 
+// ── 錯誤碼白話（2026-12 宿舍合約正本搬到公司主機後新增）──────────────
+// 後端回的錯誤碼 → 給同仁看的白話。沒列到的（例如「身分證字號格式不正確」）維持後端原文。
+const SYS_BUSY_MSG = '系統正在更新中，請等幾分鐘後重新整理本頁，再試一次。';
+const ERR_TEXT = {
+  MOVED: SYS_BUSY_MSG, MIRROR_READONLY: SYS_BUSY_MSG, READONLY: SYS_BUSY_MSG,
+  LOCAL_ONLY: '這個功能目前無法從這裡使用，請洽管理員。',
+  TOO_LARGE: '簽名資料太大送不出去，請按「清除重簽」，用簡單一點的筆跡簽名，再送出一次；仍不行請洽管理員。',
+  RATE_LIMIT: '操作太頻繁，請稍等一分鐘後再試。',
+  BUSY: '系統目前忙碌中，請稍等幾秒再按一次。',
+};
+const HO_TIMEOUT_MSG = '連線逾時。請先不要重複送出：重新整理本頁，若顯示「這張點交單已完成」就不用再送；若還沒完成，再按一次送出。';
+const NET_MSG = '連線失敗，請檢查網路後再按一次送出';
+const API_TIMEOUT_MS = 60000;
+// 回傳白話字串；不是已知錯誤碼就回 ''（呼叫端照原樣顯示後端訊息）
+function errText(j, status) {
+  const code = j && typeof j.error === 'string' ? j.error : '';
+  if (ERR_TEXT[code]) return ERR_TEXT[code];
+  if (status === 413) return ERR_TEXT.TOO_LARGE;
+  if (status === 429) return ERR_TEXT.RATE_LIMIT;
+  if (status === 503) return ERR_TEXT.BUSY;
+  return '';
+}
+// 打後端：逾時（預設 60 秒）會丟 name==='AbortError'；回應不是 JSON 時 j 為 null（status 仍帶回，給 413／429／503 判斷）
+async function apiCall(url, init) {
+  const ac = new AbortController();
+  const tm = setTimeout(() => ac.abort(), API_TIMEOUT_MS);
+  try {
+    const r = await fetch(url, Object.assign({ signal: ac.signal }, init || {}));
+    let j = null;
+    try { j = await r.json(); } catch (e) { j = null; }
+    return { j, status: r.status };
+  } finally { clearTimeout(tm); }
+}
+
+
 async function load() {
   const t = qs.get('t');
   if (!t) throw new Error('連結不完整，請向宿舍長索取正確的點交連結。');
-  const r = await fetch(API_URL + '?action=handover&token=' + encodeURIComponent(t));
-  const j = await r.json();
+  let res;
+  try { res = await apiCall(API_URL + '?action=handover&token=' + encodeURIComponent(t)); }
+  catch (e) { throw new Error(e && e.name === 'AbortError' ? '連線逾時，請重新整理本頁再試一次。' : '連線失敗，請檢查網路後重新整理本頁。'); }
+  const j = res.j;
+  if (!j) throw new Error(errText(null, res.status) || '連線失敗，請檢查網路後重新整理本頁。');
   if (j.state === 'expired') return j;  // 連結過期，交給啟動段顯示專屬畫面
-  if (!j.ok) throw new Error(j.error || '連結無效');
+  if (!j.ok) throw new Error(errText(j, res.status) || j.error || '連結無效');
   return j;
 }
 
@@ -224,11 +262,22 @@ async function submit() {
   const items = D.equip.map((x,i)=>({ item:x.item,
     normal: state[i].normal, returned: state[i].returned,
     note: document.querySelector('#note'+i+' input')?.value.trim() || '' }));
-  const r = await fetch(API_URL, { method:'POST', body: JSON.stringify({
-    action:'handoverSign', token: qs.get('t'), items,
-    need_cleaning: cleanOn, sign_png: padCtl.dataUrl(), ua: navigator.userAgent }) });
-  const j = await r.json();
-  if (!j.ok) { alert('送出失敗：'+j.error); btn.disabled=false; btn.textContent='確認送出'; return; }
+  let j = null, status = 0;
+  try {
+    // 不加 Content-Type 標頭（瀏覽器自動用 text/plain）＝簡單請求、不需預檢；公司主機照樣收
+    const res = await apiCall(API_URL, { method:'POST', body: JSON.stringify({
+      action:'handoverSign', token: qs.get('t'), items,
+      need_cleaning: cleanOn, sign_png: padCtl.dataUrl(), ua: navigator.userAgent }) });
+    j = res.j; status = res.status;
+    if (!j) alert(errText(null, status) || NET_MSG);
+  } catch (e) {
+    j = null;
+    alert(e && e.name === 'AbortError' ? HO_TIMEOUT_MSG : NET_MSG);
+  }
+  if (!j) { btn.disabled=false; btn.textContent='確認送出'; return; }
+  // PDF_PENDING＝點交已收到、文件稍後產生，是成功
+  if (j.error === 'PDF_PENDING' || j.pdf_pending === true) { showDone(j, true); return; }
+  if (!j.ok) { alert(errText(j, status) || ('送出失敗：'+j.error)); btn.disabled=false; btn.textContent='確認送出'; return; }
   showDone(j);
 }
 
@@ -244,12 +293,13 @@ function pdfLink(u, label) {
   }
 }
 
-function showDone(j) {
+function showDone(j, pdfPending) {
+  const link = pdfLink(j.pdf_url, '下載點交單 PDF');
   document.getElementById('app').innerHTML = `
   <div class="done"><div class="tick">✓</div>
     <h1 style="font-size:20px;margin:10px 0 6px">點交完成</h1>
-    <p style="color:#6f665f;font-size:14px">應賠償金額合計 <strong>${Number(j.compensation_total||0).toLocaleString()} 元</strong></p>
-    ${pdfLink(j.pdf_url, '下載點交單 PDF')}
+    ${j.compensation_total === undefined ? '' : `<p style="color:#6f665f;font-size:14px">應賠償金額合計 <strong>${Number(j.compensation_total||0).toLocaleString()} 元</strong></p>`}
+    ${link || `<p style="color:#6f665f;font-size:13px">${pdfPending ? '點交已收到；點交單文件稍後由系統產生，PDF 由管理人員提供。' : '點交單 PDF 由管理人員提供。'}</p>`}
   </div>`;
 }
 
