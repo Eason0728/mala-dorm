@@ -302,7 +302,7 @@ async function submit(data) {
   };
   if (MOCK) {
     await new Promise(r => setTimeout(r, 600));
-    return showDone('（本機預覽：沒有真的送出）', null);
+    return showDone('（本機預覽：沒有真的送出）');
   }
   let j = null, status = 0;
   try {
@@ -316,35 +316,26 @@ async function submit(data) {
   } finally {
     // 失敗（網路錯誤、逾時、回應不是 JSON、後端回 ok:false）一律還原按鈕，讓人可以再按一次；
     // PDF_PENDING＝簽名已收到、合約文件稍後產生，是成功，不還原
-    if (!j || (!j.ok && !isPdfPending(j))) { btn.disabled = false; btn.textContent = '確認送出'; }
+    if (!j || (!j.ok && !isPdfPending(j) && j.state !== 'signed')) { btn.disabled = false; btn.textContent = '確認送出'; }
   }
   if (!j) return;
-  if (isPdfPending(j)) { showDone('簽署完成', '', true); return; }
+  if (isPdfPending(j)) { showDone('簽署完成', true); return; }
+  // 第一次送出其實成功、只是回應沒回來，再按一次時後端回 state:'signed'（結構化欄位）：直接顯示完成，不當失敗
+  if (!j.ok && j.state === 'signed') { showDone('這份合約先前已完成簽署', false, true); return; }
   if (!j.ok) { alert(errText(j, status) || ('送出失敗：' + j.error)); return; }
-  showDone('簽署完成', j.pdf_url, !j.pdf_url && j.pdf_pending === true);
+  showDone('簽署完成');
 }
 // 簽名已收到、合約 PDF 還在補產（mini 的待補產機制）：不是失敗
 function isPdfPending(j) { return !!j && (j.error === 'PDF_PENDING' || j.pdf_pending === true); }
 
-// PDF 連結只接受 https 的 Google Drive／Docs 主機，其餘一律不顯示連結
-function pdfLink(u, label) {
-  try {
-    const url = new URL(String(u || ''));
-    if (url.protocol !== 'https:') return '';
-    if (url.hostname !== 'drive.google.com' && url.hostname !== 'docs.google.com') return '';
-    return `<a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
-  } catch (e) {
-    return '';
-  }
-}
-
-function showDone(msg, pdfUrl, pdfPending) {
+// 不顯示任何 PDF 下載連結：後端回的 pdf_url 在 mini 上是內部檔案代號（同仁打不開）；
+// 在舊 Google 上是沒開分享的雲端硬碟連結（同仁也打不開）。合約含身分證字號，不新增公開下載入口，PDF 一律由管理人員提供。
+function showDone(msg, pdfPending, already) {
   document.getElementById('app').innerHTML = `
     <div class="done">
       <div class="tick">✓</div>
       <h1 style="font-size:20px;margin:10px 0 6px">${esc(msg)}</h1>
-      <p style="color:#6f665f;font-size:14px">${pdfPending ? '簽名已收到，合約已成立；合約文件稍後由系統產生，PDF 由管理人員提供。' : '合約已成立，PDF 由管理人員提供。'}</p>
-      ${pdfLink(pdfUrl, '下載我的合約 PDF')}
+      <p style="color:#6f665f;font-size:14px">${already ? '先前已完成簽署，不需要再簽一次；如需 PDF，請洽管理人員。' : pdfPending ? '簽名已收到，合約已成立；合約文件稍後由系統產生，PDF 由管理人員提供。' : '合約已成立，PDF 由管理人員提供。'}</p>
     </div>`;
 }
 

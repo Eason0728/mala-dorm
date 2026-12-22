@@ -25,7 +25,7 @@ async function run(fetchImpl, timeoutMs) {
     document: { getElementById: (id) => els[id] },
     qs: new URLSearchParams('t=TOK'), equipBoxes: [], pad: { dataUrl: () => 'data:image/png;base64,AA' },
     navigator: { userAgent: 'UA' }, MOCK: false, API_URL: 'https://example.test/exec',
-    fetch: fetchImpl, alert: (x) => alerts.push(x), showDone: (msg, url, pending) => { done = [msg, url, !!pending]; },
+    fetch: fetchImpl, alert: (x) => alerts.push(x), showDone: (msg, pending, already) => { done = [msg, !!pending, !!already]; },
     JSON, String, Promise, setTimeout, clearTimeout, AbortController, Object,
   };
   vm.createContext(sandbox);
@@ -51,7 +51,7 @@ async function run(fetchImpl, timeoutMs) {
   console.log('ok 後端 ok:false → 原提示、按鈕恢復');
 
   r = await run(async () => ({ json: async () => ({ ok: true, pdf_url: 'https://drive.google.com/x' }) }));
-  assert.deepEqual(r.done, ['簽署完成', 'https://drive.google.com/x', false]); assert.deepEqual(r.alerts, []);
+  assert.deepEqual(r.done, ['簽署完成', false, false]); assert.deepEqual(r.alerts, []);
   console.log('ok 成功流程不變');
 
   // ── 2026-12 改打公司主機：各錯誤碼顯示白話、按鈕都要能再按；PDF_PENDING 是成功 ──
@@ -84,7 +84,25 @@ async function run(fetchImpl, timeoutMs) {
 
   for (const body of [{ ok: false, error: 'PDF_PENDING' }, { ok: true, pdf_pending: true, pdf_url: '' }]) {
     r = await run(async () => ({ status: 200, json: async () => body }));
-    assert.deepEqual(r.alerts, []); assert.deepEqual(r.done, ['簽署完成', '', true]);
+    assert.deepEqual(r.alerts, []); assert.deepEqual(r.done, ['簽署完成', true, false]);
   }
   console.log('ok PDF_PENDING → 顯示簽署完成（不是失敗）、不彈警示');
+
+  // 第一次回應丟失（斷線）→ 第二次後端回「已簽署過」(state:'signed')：顯示完成、不彈警示
+  let n = 0;
+  r = await run(async () => { if (n++ === 0) throw new TypeError('Failed to fetch'); return { status: 200, json: async () => ({ ok: false, error: '這份合約已經簽署過了', state: 'signed' }) }; });
+  assert.deepEqual(r.alerts, ['連線失敗，請檢查網路後再按一次送出']);   // 第一次：只有連線失敗提示
+  r = await run(async () => ({ status: 200, json: async () => ({ ok: false, error: '這份合約已經簽署過了', state: 'signed' }) }));
+  assert.deepEqual(r.alerts, []); assert.deepEqual(r.done, ['這份合約先前已完成簽署', false, true]);
+  console.log('ok 再按一次後端回已簽署 → 顯示先前已完成、沒有 alert');
+
+  // 沒有 state 欄位、只有同樣中文訊息：不比對字串，照一般失敗處理
+  r = await run(async () => ({ status: 200, json: async () => ({ ok: false, error: '這份合約已經簽署過了' }) }));
+  assert.deepEqual(r.alerts, ['送出失敗：這份合約已經簽署過了']); assert.equal(r.done, null);
+  console.log('ok 沒有 state 欄位就不靠中文字串判斷');
+
+  // 後端回了 pdf_url（任何值）：完成畫面不帶連結參數
+  r = await run(async () => ({ status: 200, json: async () => ({ ok: true, pdf_url: 'minifile:abc' }) }));
+  assert.deepEqual(r.done, ['簽署完成', false, false]);
+  console.log('ok pdf_url 不傳給完成畫面');
 })().catch((e) => { console.error(e); process.exit(1); });

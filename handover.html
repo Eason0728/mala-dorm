@@ -277,29 +277,19 @@ async function submit() {
   if (!j) { btn.disabled=false; btn.textContent='確認送出'; return; }
   // PDF_PENDING＝點交已收到、文件稍後產生，是成功
   if (j.error === 'PDF_PENDING' || j.pdf_pending === true) { showDone(j, true); return; }
+  // 第一次送出其實成功、只是回應沒回來，再按一次時後端回 state:'signed'（Handover.gs submitHandover 的結構化欄位）：直接顯示完成，不當失敗
+  if (!j.ok && j.state === 'signed') { showDone({}, false, true); return; }
   if (!j.ok) { alert(errText(j, status) || ('送出失敗：'+j.error)); btn.disabled=false; btn.textContent='確認送出'; return; }
   showDone(j);
 }
 
-// PDF 連結只接受 https 的 Google Drive／Docs 主機，其餘一律不顯示連結
-function pdfLink(u, label) {
-  try {
-    const url = new URL(String(u || ''));
-    if (url.protocol !== 'https:') return '';
-    if (url.hostname !== 'drive.google.com' && url.hostname !== 'docs.google.com') return '';
-    return `<a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
-  } catch (e) {
-    return '';
-  }
-}
-
-function showDone(j, pdfPending) {
-  const link = pdfLink(j.pdf_url, '下載點交單 PDF');
+// 不顯示任何 PDF 下載連結（理由同 sign.html）：PDF 一律由管理人員提供。
+function showDone(j, pdfPending, already) {
   document.getElementById('app').innerHTML = `
   <div class="done"><div class="tick">✓</div>
-    <h1 style="font-size:20px;margin:10px 0 6px">點交完成</h1>
+    <h1 style="font-size:20px;margin:10px 0 6px">${already ? '這張點交單先前已完成' : '點交完成'}</h1>
     ${j.compensation_total === undefined ? '' : `<p style="color:#6f665f;font-size:14px">應賠償金額合計 <strong>${Number(j.compensation_total||0).toLocaleString()} 元</strong></p>`}
-    ${link || `<p style="color:#6f665f;font-size:13px">${pdfPending ? '點交已收到；點交單文件稍後由系統產生，PDF 由管理人員提供。' : '點交單 PDF 由管理人員提供。'}</p>`}
+    <p style="color:#6f665f;font-size:13px">${already ? '先前已完成點交，不需要再送一次；如需點交單 PDF，請洽管理人員。' : pdfPending ? '點交已收到；點交單文件稍後由系統產生，PDF 由管理人員提供。' : '點交單 PDF 由管理人員提供。'}</p>
   </div>`;
 }
 
