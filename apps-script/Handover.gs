@@ -1,9 +1,35 @@
 /**
  * TASK-09／10　退宿點交：建單、取單、簽署、賠償計算、PDF
  *
- * 賠償規則：設備「異常（可歸責）」或「未歸還」→ 計該項單價；勾「需清潔」→ 加清潔費。
+ * 賠償規則（2026-12-24 主管定案）：設備「未歸還」→ 計該項單價（不管正常或異常；鑰匙沒還也照賠）；
+ * 已歸還＝0（異常也不收）；勾「需清潔」→ 加清潔費。
  * 金額一律以後端 settings 重算，不信任前端傳來的總額。
  */
+
+const DEFAULT_CLEANING_FEE = 3000;
+
+/** 賠償單價有沒有「真的設」：沒這個 key、空白、只有空白字元＝沒設；數字 0、字串 '0' 是有設（0 就是 0）。
+ *  （清潔費不用這支：只有空白字元的清潔費維持舊行為＝0，見 cleaningFeeOf_） */
+function settingIsSet_(v) {
+  return !(v === undefined || v === null || String(v).trim() === '');
+}
+
+/** 清潔費：沒設（沒這一列、null、空字串）或不是數字，用預設 3000；設成 0 就是 0。
+ *  只有空白字元（空格、Tab）維持修正前行為＝Number(' ')＝0（2026-12-24 大腦定案：不當沒設，免得多收）。 */
+function cleaningFeeOf_(s) {
+  const v = s['fee.cleaning'];
+  if (v === undefined || v === null || String(v) === '') return DEFAULT_CLEANING_FEE;
+  const n = Number(v);
+  return isNaN(n) ? DEFAULT_CLEANING_FEE : n;
+}
+
+/** 設備賠償單價：回 {price, unset}；沒設（或不是數字）照 0 計並標 unset；設成 0 是有設（unset=false） */
+function equipPriceOf_(s, item) {
+  const v = s['price.' + item];
+  if (!settingIsSet_(v)) return { price: 0, unset: true };
+  const n = Number(v);
+  return isNaN(n) ? { price: 0, unset: true } : { price: n, unset: false };
+}
 
 const SITE_BASE = 'https://eason0728.github.io/mala-dorm/';
 
@@ -73,28 +99,35 @@ function getHandoverByToken(token, e) {
       } catch (err) {}
       return EQUIP_ITEMS
         .filter(function (k) { return !provided || provided[k]; })
-        .map(function (k) { return { item: k, price: Number(s['price.' + k] || 0) }; });
+        .map(function (k) { const pr = equipPriceOf_(s, k); return { item: k, price: pr.price, price_unset: pr.unset }; });
     })(),
-    cleaning_fee: Number(s['fee.cleaning'] || 3000),
+    cleaning_fee: cleaningFeeOf_(s),
   };
 }
 
-/** 後端重算賠償金額（唯一的權威計算） */
+/**
+ * 後端重算賠償金額（唯一的權威計算）
+ * 2026-12-24 主管定案：只要「未歸還」就照賠償單價計（正常但未歸還也計，例如鑰匙沒還）；已歸還＝0。
+ * 單價沒設定的設備照 0 計，並放進 unpriced（點交單標示「未設定單價」），不擋住點交。
+ */
 function calcCompensation(items, needCleaning) {
   const s = getSettings();
   let total = 0;
   const lines = [];
+  const unpriced = [];
   items.forEach(function (it) {
-    const price = Number(s['price.' + it.item] || 0);
-    // Eason 2026-07-24：已歸還＝0；只有「異常＋未歸還」才計賠償
-    const bad = it.normal === false && it.returned === false;
-    if (bad) { total += price; lines.push(it.item + '：' + price); }
+    if (it.returned === false) {
+      const pr = equipPriceOf_(s, it.item);
+      total += pr.price;
+      if (pr.unset) { unpriced.push(it.item); lines.push(it.item + '：0（未設定單價）'); }
+      else lines.push(it.item + '：' + pr.price);
+    }
   });
   if (needCleaning) {
-    const fee = Number(s['fee.cleaning'] || 3000);
+    const fee = cleaningFeeOf_(s);
     total += fee; lines.push('清潔費：' + fee);
   }
-  return { total: total, lines: lines };
+  return { total: total, lines: lines, unpriced: unpriced };
 }
 
 function submitHandover(p, e) {
@@ -143,7 +176,7 @@ function submitHandover(p, e) {
     try { buildContractPdf(h.contract_id); } catch (err) {
       logAudit('pdf_rebuild_fail', h.contract_id, null, String(err));
     }
-    return { ok: true, pdf_url: pdfUrl, compensation_total: comp.total, signed_at: ts };
+    return { ok: true, pdf_url: pdfUrl, compensation_total: comp.total, unpriced: comp.unpriced, signed_at: ts };
   } finally {
     lock.releaseLock();
   }
@@ -237,7 +270,7 @@ function appendHandoverContent(body, h, c, s) {
   items.forEach(function (it) {
     rows.push([
       it.item,
-      Number(s['price.' + it.item] || 0).toLocaleString(),
+      (function () { const pr = equipPriceOf_(s, it.item); return pr.unset ? '未設定' : pr.price.toLocaleString(); })(),
       it.normal === false ? '異常' : '正常',
       it.returned === false ? '未歸還' : '已歸還',
       it.note || '',
@@ -255,8 +288,14 @@ function appendHandoverContent(body, h, c, s) {
     }
   }
 
+  const unpricedNames = items.filter(function (it) { return it.returned === false && equipPriceOf_(s, it.item).unset; })
+    .map(function (it) { return it.item; });
+  if (unpricedNames.length) {
+    p('※ 未設定賠償單價：' + unpricedNames.join('、') + '（未歸還，依 0 元計）', { size: 8, color: '#b3261e', before: 3 });
+  }
+
   p('房間復原狀況：' + (String(h.need_cleaning) === 'TRUE'
-      ? '未回復原狀或留有私人物品，收取清潔費 ' + Number(s['fee.cleaning'] || 3000).toLocaleString() + ' 元'
+      ? '未回復原狀或留有私人物品，收取清潔費 ' + cleaningFeeOf_(s).toLocaleString() + ' 元'
       : '已回復原狀，無遺留物'), { before: 5 });
   p('應賠償金額合計：新臺幣 ' + Number(h.compensation_total || 0).toLocaleString() + ' 元整',
     { bold: true, size: 11, before: 3 });
