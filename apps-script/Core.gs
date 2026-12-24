@@ -173,10 +173,21 @@ function roomBedDisplay(c) {
   return t;
 }
 
-/** 占用檢查。回傳 null＝可建；否則回警告文字 */
-function occupancyConflict(room, bed, occupancy) {
+/**
+ * 這份合約現在算不算「占著床位」。
+ * 在住一定算；待簽要「連結還沒過期」才算（2026-12-24 主管定案：過期未簽的合約自動釋放床位）。
+ * 只是算占用時不計入，不改合約資料、不刪列；連結過期判斷沿用 isLinkExpired_（30 天、台北時間，Api.gs）。
+ */
+function holdsBed_(r, now) {
+  if (r.status === '在住') return true;
+  if (r.status === '待簽') return !isLinkExpired_(r, now);
+  return false;
+}
+
+/** 占用檢查。回傳 null＝可建；否則回警告文字（now 只給測試用，平常不帶） */
+function occupancyConflict(room, bed, occupancy, now) {
   const active = readSheet('contracts').filter(function (r) {
-    return r.room === room && (r.status === '待簽' || r.status === '在住');
+    return r.room === room && holdsBed_(r, now);
   });
   const def = ROOMS.filter(function (r) { return r.room === room; })[0];
   if (def.beds.length > 0) {

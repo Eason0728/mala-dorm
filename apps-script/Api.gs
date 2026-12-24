@@ -175,8 +175,38 @@ function listContracts() {
       term_start: fmtDate(r.term_start), term_end: fmtDate(r.term_end), term_no: r.term_no,
       status: r.status, terminate_flag: r.terminate_flag,
       signed_at: fmtDateTime(r.signed_at), pdf_id: r.pdf_id, token: r.token,
+      // 2026-12-24：待簽且連結已過 30 天＝「連結已過期」，這種合約不再占床位（Core.gs holdsBed_）
+      link_expired: String(r.status) === '待簽' && isLinkExpired_(r),
     };
   });
+}
+
+/**
+ * 只列出、不動資料：現在有哪些待簽合約因為連結過期而「不再占床位」。
+ * 上線前後都可在 Apps Script 編輯器直接執行 checkExpiredPendingReleases()，看日誌裡的張數與房床。
+ * 只讀 contracts，不寫任何東西；日誌不含姓名、身分證、電話（只有編號、房床、過期天數）。
+ */
+function expiredPendingContracts_(now) {
+  const t = (now || new Date()).getTime();
+  return readSheet('contracts').filter(function (r) {
+    return String(r.status) === '待簽' && isLinkExpired_(r, now);
+  }).map(function (r) {
+    const created = parseCreatedAt_(r.created_at);
+    return {
+      contract_id: r.contract_id, room: r.room, bed: String(r.bed || ''),
+      room_type: r.room_type, created_at: fmtDateTime(r.created_at),
+      days_since_created: Math.floor((t - created.getTime()) / 86400000),
+    };
+  });
+}
+
+function checkExpiredPendingReleases() {
+  const list = expiredPendingContracts_();
+  Logger.log('連結已過期、未簽、不再占床位的待簽合約：' + list.length + ' 張');
+  list.forEach(function (x) {
+    Logger.log('　' + x.contract_id + '　' + (x.room + ' ' + x.bed).trim() + '　建立於 ' + x.created_at + '（' + x.days_since_created + ' 天前）');
+  });
+  return { count: list.length, contracts: list };
 }
 
 var LINK_TTL_DAYS = 30;

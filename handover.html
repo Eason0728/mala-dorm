@@ -111,11 +111,11 @@ function render() {
     原租期 ${esc(h.term_start)} ～ ${esc(h.term_end)}</div>
   </div>
   <section>
-    <p class="hint">請與宿舍長一起逐項確認。設備完好歸還即不需賠償；異常且未歸還者依簽約時的賠償單價計算。</p>
+    <p class="hint">請與宿舍長一起逐項確認。設備已歸還即不需賠償；未歸還者依賠償單價計算。</p>
     ${D.equip.map((x,i)=>`
     <div class="item" id="it${i}">
       <div class="head"><span class="name">${esc(x.item)}</span>
-      <span class="price">賠償單價 ${x.price.toLocaleString()} 元</span></div>
+      <span class="price">${x.price_unset ? '賠償單價：未設定（未歸還依 0 元計）' : '賠償單價 ' + x.price.toLocaleString() + ' 元'}</span></div>
       <div class="seg" data-k="normal" data-i="${i}">
         <button data-v="1">正常</button><button data-v="0">異常</button>
       </div>
@@ -203,7 +203,7 @@ function update() {
   D.equip.forEach((x,i)=>{
     const st = state[i]||{};
     if (st.normal!==undefined && st.returned!==undefined) doneCount++;
-    if (st.normal===false && st.returned===false) total += x.price;  // 已歸還＝0；異常＋未歸還才計價
+    if (st.returned===false) total += x.price;  // 已歸還＝0；未歸還就計價（2026-12-24 起，不管正常或異常；與 Handover.gs calcCompensation 一致）
   });
   if (cleanOn) total += D.cleaning_fee;
   const t = document.getElementById('total');
