@@ -8,15 +8,17 @@
 
 const DEFAULT_CLEANING_FEE = 3000;
 
-/** 設定值有沒有「真的設」：沒這個 key、空白、只有空白字元＝沒設；數字 0、字串 '0' 是有設（0 就是 0） */
+/** 賠償單價有沒有「真的設」：沒這個 key、空白、只有空白字元＝沒設；數字 0、字串 '0' 是有設（0 就是 0）。
+ *  （清潔費不用這支：只有空白字元的清潔費維持舊行為＝0，見 cleaningFeeOf_） */
 function settingIsSet_(v) {
   return !(v === undefined || v === null || String(v).trim() === '');
 }
 
-/** 清潔費：沒設（或不是數字）用預設 3000；設成 0 就是 0 */
+/** 清潔費：沒設（沒這一列、null、空字串）或不是數字，用預設 3000；設成 0 就是 0。
+ *  只有空白字元（空格、Tab）維持修正前行為＝Number(' ')＝0（2026-12-24 大腦定案：不當沒設，免得多收）。 */
 function cleaningFeeOf_(s) {
   const v = s['fee.cleaning'];
-  if (!settingIsSet_(v)) return DEFAULT_CLEANING_FEE;
+  if (v === undefined || v === null || String(v) === '') return DEFAULT_CLEANING_FEE;
   const n = Number(v);
   return isNaN(n) ? DEFAULT_CLEANING_FEE : n;
 }

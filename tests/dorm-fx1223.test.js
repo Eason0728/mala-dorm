@@ -29,7 +29,20 @@ ok('1a 清潔費設 0 ＋ 勾需清潔 → 0 元（不是 3000）', () => cleani
 ok('1b 清潔費設字串 "0"（從網址參數寫進去的樣子）→ 0 元', () => cleaningCase((E) => E.set('fee.cleaning', '0'), true, 0, '"0"'));
 ok('1c 清潔費空白 → 預設 3000', () => cleaningCase((E) => E.set('fee.cleaning', ''), true, 3000, '空白'));
 ok('1d 清潔費整列不存在 → 預設 3000', () => cleaningCase((E) => E.unset('fee.cleaning'), true, 3000, '沒這列'));
-ok('1e 清潔費只有空白字元 → 預設 3000', () => cleaningCase((E) => E.set('fee.cleaning', '  '), true, 3000, '空白字元'));
+ok('1e 清潔費只有空白字元（空格、Tab）→ 維持修正前＝0 元，不當沒設', () => {
+  cleaningCase((E) => E.set('fee.cleaning', ' '), true, 0, '一個空格');
+  cleaningCase((E) => E.set('fee.cleaning', '  '), true, 0, '兩個空格');
+  cleaningCase((E) => E.set('fee.cleaning', '\t'), true, 0, 'Tab');
+});
+ok('1e2 清潔費不是數字（abc）→ 預設 3000（修正前是 NaN）', () => cleaningCase((E) => E.set('fee.cleaning', 'abc'), true, 3000, 'abc'));
+ok('1e3 清潔費只有空白字元：點交頁取單的 cleaning_fee 也是 0（畫面＝實收）', () => {
+  [' ', '\t'].forEach((v) => {
+    const E = makeEnv(); E.set('fee.cleaning', v);
+    const c = E.addContract({ status: '在住' });
+    const r = E.ctx.createHandover({ pass: 'pw', contract_id: c.contract_id }, {});
+    assert.strictEqual(E.ctx.getHandoverByToken(r.token, {}).cleaning_fee, 0);
+  });
+});
 ok('1f 清潔費 2999／3000／1 → 照設定', () => {
   cleaningCase((E) => E.set('fee.cleaning', 2999), true, 2999, '2999');
   cleaningCase((E) => E.set('fee.cleaning', 3000), true, 3000, '3000');
